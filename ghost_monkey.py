@@ -10,7 +10,7 @@ class GhostMonkeyApp:
         self.root.title("GhostMonkey Portable")
         self.root.geometry("380x290")
         self.root.resizable(False, False)
-        self.root.attributes("-topmost", True)  # Okno zůstane vždy navrchu
+        self.root.attributes("-topmost", True)
 
         self.events = []
         self.is_recording = False
@@ -28,17 +28,14 @@ class GhostMonkeyApp:
         self._start_global_killswitch()
 
     def _build_ui(self):
-        # Stavový řádek
         self.status_var = tk.StringVar(value="Připraveno (Nouzové stop: F8)")
         lbl_status = tk.Label(self.root, textvariable=self.status_var, font=("Segoe UI", 10, "bold"), fg="#1a5fb4")
         lbl_status.pack(pady=(12, 8))
 
-        # Počet zaznamenaných akcí
         self.count_var = tk.StringVar(value="Počet akcí v paměti: 0")
         lbl_count = tk.Label(self.root, textvariable=self.count_var, font=("Segoe UI", 9))
         lbl_count.pack(pady=(0, 10))
 
-        # Hlavní ovládací tlačítka
         frame_ctrl = tk.Frame(self.root)
         frame_ctrl.pack(pady=5)
 
@@ -51,7 +48,6 @@ class GhostMonkeyApp:
         self.btn_play = tk.Button(frame_ctrl, text="▶ Přehrát", width=12, bg="#ddffdd", command=self.start_playback)
         self.btn_play.grid(row=0, column=2, padx=5, pady=5)
 
-        # Nastavení opakování a rychlosti
         frame_opts = tk.Frame(self.root)
         frame_opts.pack(pady=10)
 
@@ -63,7 +59,6 @@ class GhostMonkeyApp:
         self.speed_var = tk.StringVar(value="1.0")
         tk.Entry(frame_opts, textvariable=self.speed_var, width=6, justify="center").grid(row=1, column=1, padx=5, pady=5)
 
-        # Práce se soubory
         frame_file = tk.Frame(self.root)
         frame_file.pack(pady=10)
 
@@ -100,7 +95,7 @@ class GhostMonkeyApp:
             if not self.is_recording:
                 return False
             self._record_delay()
-            btn_name = button.name  # left, right, middle
+            btn_name = button.name
             action = "DOWN" if pressed else "UP"
             self.events.append(f"MOUSE_CLICK {btn_name} {action} {int(x)} {int(y)}")
             self.root.after(0, lambda: self.count_var.set(f"Počet akcí v paměti: {len(self.events)}"))
@@ -176,7 +171,6 @@ class GhostMonkeyApp:
                 try:
                     if cmd == "WAIT":
                         delay = float(parts[1]) / speed
-                        # Dělené čekání pro okamžitou reakci na F8
                         end_wait = time.perf_counter() + delay
                         while self.is_playing and time.perf_counter() < end_wait:
                             time.sleep(min(0.02, end_wait - time.perf_counter()))
@@ -219,7 +213,13 @@ class GhostMonkeyApp:
             self.keyboard_listener.stop()
             self.keyboard_listener = None
 
-        # Odstraní případné poslední kliknutí na tlačítko Stop v okně aplikace
+        # Pojistka: uvolní případně zaseknuté modifikátory (Ctrl, Shift, Alt)
+        for mod in (keyboard.Key.ctrl_l, keyboard.Key.ctrl_r, keyboard.Key.shift, keyboard.Key.alt_l):
+            try:
+                self.kb_ctrl.release(mod)
+            except Exception:
+                pass
+
         if self.events and "MOUSE_CLICK left DOWN" in self.events[-1]:
             self.events.pop()
             if self.events and self.events[-1].startswith("WAIT"):
@@ -239,24 +239,31 @@ class GhostMonkeyApp:
             self.btn_play.config(state=tk.NORMAL)
             self.btn_stop.config(state=tk.DISABLED)
 
-    # --- SERIALIZACE KLÁVES ---
+    # --- VYLEPŠENÁ SERIALIZACE KLÁVES (podpora Ctrl+C, Ctrl+V apod.) ---
     def _serialize_key(self, key):
         if isinstance(key, keyboard.Key):
             return f"Key.{key.name}"
-        elif hasattr(key, 'char') and key.char is not None:
+        # Pokud má klávesa virtuální kód (např. A-Z, 0-9), uložíme jej s čitelným popiskem
+        if hasattr(key, 'vk') and key.vk is not None:
+            if 65 <= key.vk <= 90 or 48 <= key.vk <= 57:
+                return f"VK:{key.vk}:{chr(key.vk)}"
+            return f"VK:{key.vk}"
+        if hasattr(key, 'char') and key.char is not None and key.char.isprintable():
             if key.char == " ":
                 return "Key.space"
             return f"CHAR:{key.char}"
-        return f"VK:{key.vk}"
+        return f"CHAR:{repr(key)}"
 
     def _deserialize_key(self, key_str):
         if key_str.startswith("Key."):
             attr = key_str.split(".", 1)[1]
             return getattr(keyboard.Key, attr)
+        elif key_str.startswith("VK:"):
+            # Formát "VK:67:C" nebo "VK:67" -> vezme prostřední číslo 67
+            vk_code = int(key_str.split(":")[1])
+            return keyboard.KeyCode.from_vk(vk_code)
         elif key_str.startswith("CHAR:"):
             return key_str.split(":", 1)[1]
-        elif key_str.startswith("VK:"):
-            return keyboard.KeyCode.from_vk(int(key_str.split(":", 1)[1]))
         return key_str
 
     # --- UKLÁDÁNÍ A NAČÍTÁNÍ TXT ---
